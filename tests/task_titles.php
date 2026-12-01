@@ -53,6 +53,27 @@ class EmptyTitleWorker extends LegacyTitleWorker
     public function taskTitle(sTaskModel $task): string { return " \n "; }
 }
 
+/** Keep manager rendering available when an optional title hook fails. @since 2.4.0 */
+class ThrowingTitleWorker extends LegacyTitleWorker
+{
+    /** Simulate a worker failing to format persisted task metadata. @since 2.4.0 */
+    public function taskTitle(sTaskModel $task): string { throw new RuntimeException('Cannot format task title.'); }
+}
+
+/** Cover PHP errors as well as exceptions from optional title hooks. @since 2.4.0 */
+class ErrorTitleWorker extends LegacyTitleWorker
+{
+    /** Simulate an error inside a worker's presentation hook. @since 2.4.0 */
+    public function taskTitle(sTaskModel $task): string { throw new Error('Task title helper is unavailable.'); }
+}
+
+/** Exercise PHP's return-type enforcement at the optional hook boundary. @since 2.4.0 */
+class InvalidTitleWorker extends LegacyTitleWorker
+{
+    /** Return malformed worker output so PHP raises a TypeError. @since 2.4.0 */
+    public function taskTitle(sTaskModel $task): string { return []; }
+}
+
 /** Supply untrusted plain text to verify native Blade escaping. @since 2.4.0 */
 class MarkupTitleWorker extends LegacyTitleWorker
 {
@@ -127,5 +148,23 @@ $render = static function (sTaskModel $task, string $compiled): string {
     finally { ob_end_clean(); }
 };
 $assert($render($task, $compiled) === e($expected), 'The actual task-details Blade expression must escape worker-supplied markup.');
+
+foreach ([ThrowingTitleWorker::class, ErrorTitleWorker::class, InvalidTitleWorker::class] as $class) {
+    $task->setRelation('worker', new sWorker(['identifier' => 'legacy', 'class' => $class]));
+    $task->syncOriginal();
+    $before = $task->getAttributes();
+    $assert($task->display_title === 'Legacy worker', $class . ' must fall back to the ordinary worker title.');
+    foreach ([
+        [new DashboardData(), 'taskRow'],
+        [new TasksTableData(), 'row'],
+        [new LogsTableData(), 'basePayload'],
+    ] as [$provider, $method]) {
+        $row = (new ReflectionMethod($provider, $method))->invoke($provider, $task);
+        $assert($row['worker_title'] === 'Legacy worker', get_class($provider) . ' must render despite a failing hook in ' . $class);
+        $assert(($row['identifier'] ?? $row['worker_identifier']) === 'catalogue', 'A failing title hook must not change filtering or routing.');
+    }
+    $assert($render($task, $compiled) === e('Legacy worker'), 'Task details must render the fallback when ' . $class . ' fails.');
+    $assert($task->getAttributes() === $before && !$task->isDirty(), 'Title-hook failure must not rewrite task attributes.');
+}
 
 echo "sTask contextual task titles OK ({$assertions} assertions; native models, row providers and Blade escaping)\n";

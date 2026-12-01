@@ -299,8 +299,8 @@ class sTaskModel extends Model
      *
      * The optional public taskTitle(sTaskModel $task): string hook may use persisted
      * action and metadata to localize historical tasks in the current manager language.
-     * It must be read-only and return plain text. Missing or empty hooks retain the
-     * existing worker-title fallback, including unavailable worker implementations.
+     * It must be read-only and return plain text. Missing, empty or failing hooks
+     * retain the existing worker-title fallback, including unavailable implementations.
      *
      * @return string Plain text for escaped manager rendering
      * @since 2.4.0
@@ -310,9 +310,13 @@ class sTaskModel extends Model
         $worker = $this->worker;
         $instance = $worker?->getInstance();
         if ($instance && is_callable([$instance, 'taskTitle'])) {
-            $title = trim((string)$instance->taskTitle($this));
-            if ($title !== '') {
-                return $title;
+            try {
+                $title = trim((string)$instance->taskTitle($this));
+                if ($title !== '') {
+                    return $title;
+                }
+            } catch (\Throwable) {
+                // An optional label must not prevent manager pages from rendering.
             }
         }
 
