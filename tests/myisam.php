@@ -120,6 +120,14 @@ $myisamCheck(
     && sTaskModel::query()->create(['identifier' => 'gallery', 'action' => str_repeat('a', 96)])->exists,
     'A task action or priority longer than its column is refused'
 );
+$legacyAction = str_repeat('l', 120);
+$db->table('s_tasks')->insert(['identifier' => 'gallery', 'action' => $legacyAction]);
+$legacyTask = sTaskModel::query()->where('action', $legacyAction)->firstOrFail();
+$legacyTask->status = sTaskModel::TASK_STATUS_FINISHED;
+$myisamCheck(
+    $legacyTask->save() && sTaskModel::query()->whereKey($legacyTask->getKey())->value('status') == sTaskModel::TASK_STATUS_FINISHED,
+    'A row stored before the limit can still be updated'
+);
 $myisamCheck(
     $refuses(static fn () => sSupervisorState::query()->create(['worker_id' => 1, 'identifier' => str_repeat('s', 129), 'supervisor_key' => 'main', 'key_hash' => str_repeat('a', 64)])),
     'A supervisor identifier longer than its column is refused'
@@ -205,10 +213,10 @@ foreach ([['MyISAM', 'utf8mb4', 'utf8mb4_unicode_ci'], ['MyISAM', 'utf8', 'utf8_
 $legacyTables = static function (Capsule $db): void {
     $connection = $db->getConnection();
     $connection->statement("CREATE TABLE evo_s_workers (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, uuid char(36) NULL,
-        identifier varchar(255) NOT NULL, scope varchar(255) NOT NULL DEFAULT '', class varchar(255) NOT NULL, active tinyint(1) NOT NULL DEFAULT 0,
+        identifier varchar(255) CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci NOT NULL, scope varchar(255) NOT NULL DEFAULT '', class varchar(255) NOT NULL, active tinyint(1) NOT NULL DEFAULT 0,
         position int unsigned NOT NULL DEFAULT 0, settings json NULL, hidden int unsigned NOT NULL DEFAULT 0, created_at timestamp NULL, updated_at timestamp NULL) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4");
     $connection->statement("CREATE TABLE evo_s_tasks (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, identifier varchar(255) NOT NULL,
-        action varchar(255) NOT NULL, status smallint unsigned NOT NULL DEFAULT 10, message text NULL, started_by int unsigned NULL, meta longtext NULL,
+        action varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL, status smallint unsigned NOT NULL DEFAULT 10, message text NULL, started_by int unsigned NULL, meta longtext NULL,
         result longtext NULL, start_at timestamp NULL, finished_at timestamp NULL, attempts int NOT NULL DEFAULT 0, max_attempts int NOT NULL DEFAULT 3,
         priority varchar(255) NOT NULL DEFAULT 'normal', progress int NOT NULL DEFAULT 0, created_at timestamp NULL, updated_at timestamp NULL) ENGINE=MyISAM DEFAULT CHARSET=utf8mb4");
     $connection->statement("CREATE TABLE evo_s_supervisor_states (id bigint unsigned NOT NULL AUTO_INCREMENT PRIMARY KEY, worker_id bigint unsigned NOT NULL,
@@ -240,6 +248,15 @@ try {
     }
     $workers = $describe($db, 's_workers')['lengths'];
     $tasks = $describe($db, 's_tasks')['lengths'];
+    $collation = static fn (string $table, string $column): string => (string) $db->getConnection()->selectOne(
+        'SELECT COLLATION_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+        ['evo_' . $table, $column]
+    )->c;
+    $myisamCheck(
+        $collation('s_tasks', 'action') === 'utf8mb4_bin'
+        && in_array($collation('s_workers', 'identifier'), ['utf8mb3_general_ci', 'utf8_general_ci'], true),
+        'Shortened columns keep their own collation'
+    );
     $myisamCheck(
         $ok && $workers['identifier'] === 128 && $workers['scope'] === 128 && $workers['class'] === 255
         && $tasks['identifier'] === 128 && $tasks['action'] === 96 && $tasks['priority'] === 16

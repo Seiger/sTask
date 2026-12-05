@@ -71,9 +71,11 @@ return new class extends Migration {
         }
 
         $lengths = [];
+        $collations = [];
         foreach (Schema::getColumns($table) as $column) {
             if (preg_match('/^varchar\((\d+)\)/i', (string) ($column['type'] ?? ''), $match)) {
                 $lengths[$column['name']] = (int) $match[1];
+                $collations[$column['name']] = $column['collation'] ?? null;
             }
         }
 
@@ -92,9 +94,13 @@ return new class extends Migration {
         }
 
         if ($shorten !== []) {
-            Schema::table($table, function (Blueprint $blueprint) use ($shorten): void {
+            Schema::table($table, function (Blueprint $blueprint) use ($shorten, $collations): void {
                 foreach ($shorten as $name => [$length, $default]) {
                     $column = $blueprint->string($name, $length);
+                    // MODIFY without a collation would move the column to the table's default
+                    if (!empty($collations[$name])) {
+                        $column->collation($collations[$name]);
+                    }
                     if ($default !== null) {
                         $column->default($default);
                     }

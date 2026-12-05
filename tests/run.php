@@ -886,6 +886,10 @@ if ($failures !== []) {
 
 require __DIR__ . '/heartbeat.php';
 require __DIR__ . '/migrations.php';
-require __DIR__ . '/myisam.php';
+// own process: heartbeat.php declares a stub sWorker, and these checks need the real models
+passthru(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/myisam.php'), $myisamExit);
+if ($myisamExit !== 0) {
+    exit($myisamExit);
+}
 
 echo "sTask smoke OK ({$tests} assertions)\n";
