@@ -79,8 +79,8 @@ class sTaskController
         $this->authorizeStask();
 
         $request->validate([
-            'identifier' => 'required|string',
-            'action' => 'required|string',
+            'identifier' => 'required|string|max:' . sTaskModel::INDEXED_LENGTHS['identifier'],
+            'action' => 'required|string|max:' . sTaskModel::INDEXED_LENGTHS['action'],
             'data' => 'array',
             'priority' => 'in:low,normal,high',
         ]);

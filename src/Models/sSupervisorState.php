@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Seiger\sTask\Models\Concerns\FitsIndexedColumns;
 
 /**
  * Persisted live state and diagnostic deduplication cursor for one supervisor.
@@ -11,6 +12,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class sSupervisorState extends Model
 {
+    use FitsIndexedColumns;
+
+    /** Characters of the indexed string columns (create migration: keys within the MyISAM limit). */
+    public const INDEXED_LENGTHS = ['identifier' => sWorker::INDEXED_LENGTHS['identifier']];
+
     /** @var string */
     protected $table = 's_supervisor_states';
 
