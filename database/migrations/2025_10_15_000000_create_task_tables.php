@@ -9,6 +9,10 @@ use Seiger\sTask\Support\InstallerMigration;
 /**
  * Create the queue tables while retaining workers and tasks already stored by Evolution.
  * Permissions and groups are handled by a separate migration.
+ *
+ * Indexed strings are sized so every key fits the MyISAM limit of 1000 bytes in utf8mb4 (4 bytes a
+ * character): identifier 128, scope 128, action 96 (identifier + action: 896 bytes), priority 16.
+ * The models refuse longer values (INDEXED_LENGTHS).
  */
 return new class extends Migration {
     /** Create each missing table independently so a partial installation can be repaired. */
@@ -45,8 +49,8 @@ return new class extends Migration {
             $table->comment('Workers for sTask');
             $table->id();
             $table->uuid('uuid')->nullable()->unique();
-            $table->string('identifier')->unique();
-            $table->string('scope')->default('');
+            $table->string('identifier', 128)->unique();
+            $table->string('scope', 128)->default('');
             $table->string('class');
             $table->boolean('active')->default(false);
             $table->unsignedInteger('position')->default(0);
@@ -71,8 +75,8 @@ return new class extends Migration {
         Schema::create('s_tasks', function (Blueprint $table) {
             $table->comment('Async tasks for sTask');
             $table->bigIncrements('id');
-            $table->string('identifier');
-            $table->string('action');
+            $table->string('identifier', 128);
+            $table->string('action', 96);
             $table->unsignedSmallInteger('status')->default(10);
             $table->text('message')->nullable();
             $table->unsignedInteger('started_by')->nullable();
@@ -82,7 +86,7 @@ return new class extends Migration {
             $table->timestamp('finished_at')->nullable();
             $table->integer('attempts')->default(0);
             $table->integer('max_attempts')->default(3);
-            $table->string('priority')->default('normal');
+            $table->string('priority', 16)->default('normal');
             $table->integer('progress')->default(0);
             $table->timestamps();
 

@@ -24,7 +24,8 @@ return new class extends Migration {
             $table->comment('Live state and diagnostic cursor for sTask supervisors');
             $table->bigIncrements('id');
             $table->unsignedBigInteger('worker_id');
-            $table->string('identifier');
+            // 128: the key fits the MyISAM limit of 1000 bytes in utf8mb4, as s_workers.identifier
+            $table->string('identifier', 128);
             $table->string('supervisor_key');
             $table->char('key_hash', 64)->unique();
             $table->string('state', 24)->default('stopped');

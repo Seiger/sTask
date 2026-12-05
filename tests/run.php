@@ -886,5 +886,6 @@ if ($failures !== []) {
 
 require __DIR__ . '/heartbeat.php';
 require __DIR__ . '/migrations.php';
+require __DIR__ . '/myisam.php';
 
 echo "sTask smoke OK ({$tests} assertions)\n";

@@ -94,3 +94,15 @@ The large fixture stores 120 tasks with approximately 1 MiB of combined
 
 Omit `--large` for the small functional fixture. Duration/memory metrics that were
 already placeholders remain placeholders; their zero values are not measured usage.
+
+## MyISAM key limit
+
+`tests/myisam.php` (also run by `tests/run.php`) checks that the indexed string columns of the create
+migrations match the models' `INDEXED_LENGTHS`, that every key fits the MyISAM limit of 1000 bytes in
+utf8mb4, and that the models refuse longer values. With a MySQL or MariaDB server it also installs on
+MyISAM utf8mb4, MyISAM utf8mb3 and InnoDB, and repairs tables a failed MyISAM create left without keys;
+each run uses a database of its own and drops it:
+
+```sh
+STASK_TEST_MYSQL=user:password@host:port STASK_AUTOLOAD=/path/to/core/vendor/autoload.php php tests/myisam.php
+```

@@ -26,13 +26,13 @@ if (!is_file($autoload)) {
 
 $loader = require $autoload;
 $loader->addPsr4('Seiger\\sTask\\', dirname(__DIR__) . '/src/', true);
-foreach ($loader->getClassMap() as $class => $file) {
-    if (str_starts_with($class, 'Seiger\\sTask\\')) {
-        $localFile = dirname(__DIR__) . '/src/'
-            . str_replace('\\', '/', substr($class, strlen('Seiger\\sTask\\'))) . '.php';
-        if (is_file($localFile)) {
-            $loader->addClassMap([$class => $localFile]);
-        }
+// Every class of this checkout, including ones the site's (authoritative) class map does not know yet.
+$sourceRoot = dirname(__DIR__) . '/src/';
+$sources = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($sourceRoot, FilesystemIterator::SKIP_DOTS));
+foreach ($sources as $source) {
+    if ($source->getExtension() === 'php') {
+        $relative = substr(str_replace('\\', '/', $source->getPathname()), strlen(str_replace('\\', '/', $sourceRoot)), -4);
+        $loader->addClassMap(['Seiger\\sTask\\' . str_replace('/', '\\', $relative) => $source->getPathname()]);
     }
 }
 if (realpath((new ReflectionClass(\Seiger\sTask\Services\SupervisorService::class))->getFileName())

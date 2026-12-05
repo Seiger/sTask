@@ -3,6 +3,7 @@
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use EvolutionCMS\Models\User;
+use Seiger\sTask\Models\Concerns\FitsIndexedColumns;
 
 /**
  * Class sTaskModel
@@ -16,6 +17,11 @@ use EvolutionCMS\Models\User;
  */
 class sTaskModel extends Model
 {
+    use FitsIndexedColumns;
+
+    /** Characters of the indexed string columns (create migration: keys within the MyISAM limit). */
+    public const INDEXED_LENGTHS = ['identifier' => sWorker::INDEXED_LENGTHS['identifier'], 'action' => 96, 'priority' => 16];
+
     // Task status constants
     public const TASK_STATUS_QUEUED = 10;      // Task is queued for execution
     public const TASK_STATUS_PREPARING = 30;   // Task is being prepared
