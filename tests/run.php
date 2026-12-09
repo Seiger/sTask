@@ -42,8 +42,8 @@ $appearsBefore = static function (string $haystack, string $first, string $secon
 $composer = json_decode($read('composer.json'), true);
 $assert(is_array($composer), 'composer.json must be valid JSON.');
 $assert(($composer['name'] ?? null) === 'seiger/stask', 'composer package name must stay seiger/stask.');
-$assert(($composer['require']['evolution-cms/evolution'] ?? null) === '^3.5.7', 'sTask must require the Evolution CMS 3.5.7 baseline.');
-$assert(($composer['require']['evolution-cms/evo-ui'] ?? null) === '^1.3', 'sTask must require the EvoUI navigation aside runtime boundary.');
+$assert(($composer['require']['evolution-cms/evolution'] ?? null) === '^3.5', 'sTask must require the Evolution CMS 3.5 baseline.');
+$assert(($composer['require']['evolution-cms/evo-ui'] ?? null) === '*', 'sTask must retain the unrestricted EvoUI Composer constraint.');
 $assert(($composer['scripts']['test'] ?? null) === 'php tests/run.php', 'composer test must run the package smoke suite.');
 $assert(
     in_array('Seiger\\sTask\\sTaskServiceProvider', $composer['extra']['laravel']['providers'] ?? [], true),
@@ -163,7 +163,7 @@ $notContains($tasksUiDocs, 'WebSocket', 'Manager docs must not present WebSocket
 $installationDocs = $read('docs/uk/01-getting-started/installation.md');
 $notContains($installationDocs, '`down()` міграції supervisor', 'Installation rollback guidance must not depend on a split migration layout.');
 $notContains($installationDocs, '`^', 'Installation docs must not expose caret constraints that dDocs renders as superscript markup.');
-$contains($installationDocs, '<code>&#94;3.5.7</code>', 'Installation docs must render the exact Evolution CMS Composer constraint safely.');
+$contains($installationDocs, '<code>&#94;3.5</code>', 'Installation docs must render the exact Evolution CMS Composer constraint safely.');
 
 $russianQuickStart = $read('docs/ru/01-getting-started/quick-start.md');
 $notContains($russianQuickStart, '`^', 'Russian quick start must not expose caret constraints that dDocs renders as superscript markup.');

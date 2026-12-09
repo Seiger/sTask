@@ -7,8 +7,8 @@ Obecna `composer.json` 2.x wymaga:
 | Komponent | Wymóg |
 | --- |----------------------------|
 | PHP | <code>&#94;8.4</code> |
-| Evolution CMS | <code>&#94;3.5.7</code> |
-| evo-ui | <code>&#94;1.2</code> |
+| Evolution CMS | <code>&#94;3.5</code> |
+| evo-ui | <code>*</code> |
 | Kompozytor | Dostępne w katalogu `core` |
 
 Encja HTML do kursora jest używana celowo: dDocs nie konwertuje jej na indeks górny i pokazuje dokładne ograniczenie Composer.
