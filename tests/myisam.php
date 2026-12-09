@@ -239,8 +239,12 @@ $recordAllBut = static function (DatabaseMigrationRepository $history, string $s
 [$db, $history, $migrator] = $freshDatabase('MyISAM', 'utf8mb4', 'utf8mb4_unicode_ci');
 try {
     $legacyTables($db);
+    $db->table('s_workers')->insert(['identifier' => 'second-worker', 'uuid' => null, 'class' => 'SecondWorker', 'settings' => '[]']);
+    $originalWorkers = $db->table('s_workers')->orderBy('id')->get()->all();
     $recordAllBut($history, $repairName);
     $migrator->run([$migrationDirectory]);
+    // Execute repair again, not just the migrator's already-recorded no-op.
+    (require $migrationDirectory . '/' . $repairName . '.php')->up();
     $migrator->run([$migrationDirectory]);
     $ok = true;
     foreach ($fullIndexes as $table => $indexes) {
@@ -248,6 +252,12 @@ try {
     }
     $workers = $describe($db, 's_workers')['lengths'];
     $tasks = $describe($db, 's_tasks')['lengths'];
+    $myisamCheck(
+        $db->table('s_workers')->orderBy('id')->get()->all() == $originalWorkers
+        && $db->table('s_workers')->whereNull('uuid')->count() === 2
+        && $describe($db, 's_workers')['indexes'] === $fullIndexes['s_workers'],
+        'Two distinct workers with NULL UUIDs keep every row and regain both unique keys after repeated repair'
+    );
     $collation = static fn (string $table, string $column): string => (string) $db->getConnection()->selectOne(
         'SELECT COLLATION_NAME AS c FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
         ['evo_' . $table, $column]
@@ -262,6 +272,59 @@ try {
         && $tasks['identifier'] === 128 && $tasks['action'] === 96 && $tasks['priority'] === 16
         && $db->table('s_workers')->value('identifier') === 'gallery' && $db->table('s_tasks')->value('action') === 'optimize',
         'A table set left without keys by a failed MyISAM create gets its keys back, rows kept'
+    );
+} finally {
+    $dropDatabase($db);
+}
+
+[$db, $history, $migrator] = $freshDatabase('MyISAM', 'utf8mb4', 'utf8mb4_unicode_ci');
+try {
+    $legacyTables($db);
+    $uuid = '11111111-1111-4111-8111-111111111111';
+    $db->table('s_workers')->update(['uuid' => $uuid]);
+    $db->table('s_workers')->insert(['identifier' => 'second-worker', 'uuid' => $uuid, 'class' => 'SecondWorker', 'settings' => '[]']);
+    $originalWorkers = $db->table('s_workers')->orderBy('id')->get()->all();
+    $warnings = [];
+    // Capture the migration's warning without booting a consuming application's logger.
+    /** Collect only migration warnings inside this isolated fixture. */
+    Container::getInstance()->instance('log', new class($warnings) {
+        /**
+         * Bind the fixture's warning buffer by reference so assertions see each repair attempt.
+         *
+         * @param list<string> $warnings Captured warnings owned by the fixture.
+         * @since 2.4.0
+         */
+        public function __construct(private array &$warnings) {}
+
+        /**
+         * Record a warning without writing to application logs.
+         *
+         * @param string $message Migration diagnostic to assert after repair.
+         * @return void
+         * @since 2.4.0
+         */
+        public function warning(string $message): void
+        {
+            $this->warnings[] = $message;
+        }
+    });
+    Facade::clearResolvedInstance('log');
+    $recordAllBut($history, $repairName);
+    $migrator->run([$migrationDirectory]);
+    $firstState = $describe($db, 's_workers');
+    (require $migrationDirectory . '/' . $repairName . '.php')->up();
+    $migrator->run([$migrationDirectory]);
+    $expectedIndexes = array_values(array_diff($fullIndexes['s_workers'], ['unique uuid']));
+    $myisamCheck(
+        $firstState['indexes'] === $expectedIndexes && $describe($db, 's_workers') === $firstState
+        && $db->table('s_workers')->orderBy('id')->get()->all() == $originalWorkers
+        && $describe($db, 's_tasks')['indexes'] === $fullIndexes['s_tasks']
+        && $describe($db, 's_supervisor_states')['indexes'] === $fullIndexes['s_supervisor_states'],
+        'A repeated non-NULL UUID blocks only its unique key and repeated repair preserves every row and other key'
+    );
+    $myisamCheck(
+        $warnings === array_fill(0, 2, 'sTask migration: s_workers: no unique key on uuid: rows share a value.'),
+        'Each repair warns only about the duplicate non-NULL UUID'
     );
 } finally {
     $dropDatabase($db);

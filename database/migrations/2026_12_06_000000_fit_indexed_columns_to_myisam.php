@@ -61,7 +61,12 @@ return new class extends Migration {
     }
 
     /**
+     * Restore missing keys without changing stored rows. Unique-key checks ignore rows with any
+     * NULL key column, matching MySQL/MariaDB uniqueness rules; real duplicates skip only that key.
+     *
+     * @param string $table Table whose missing indexes need repair.
      * @param array<int, array{0: bool, 1: list<string>}> $indexes
+     * @return void
      */
     private function repair(string $table, array $indexes): void
     {
@@ -115,9 +120,15 @@ return new class extends Migration {
                 $this->report("{$table}: no index on " . implode(', ', $columns) . ': a stored value is longer than the key allows.');
                 continue;
             }
-            if ($unique && DB::table($table)->select($columns)->groupBy($columns)->havingRaw('COUNT(*) > 1')->exists()) {
-                $this->report("{$table}: no unique key on " . implode(', ', $columns) . ': rows share a value.');
-                continue;
+            if ($unique) {
+                $duplicates = DB::table($table)->select($columns);
+                foreach ($columns as $column) {
+                    $duplicates->whereNotNull($column);
+                }
+                if ($duplicates->groupBy($columns)->havingRaw('COUNT(*) > 1')->exists()) {
+                    $this->report("{$table}: no unique key on " . implode(', ', $columns) . ': rows share a value.');
+                    continue;
+                }
             }
             $add[] = [$unique, $columns];
         }
