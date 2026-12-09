@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Seiger\sTask\Models\Concerns\FitsIndexedColumns;
 
 /**
  * Class sWorker
@@ -14,6 +15,11 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class sWorker extends Model
 {
+    use FitsIndexedColumns;
+
+    /** Characters of the indexed string columns (create migration: keys within the MyISAM limit). */
+    public const INDEXED_LENGTHS = ['identifier' => 128, 'scope' => 128];
+
     protected $table = 's_workers';
 
     protected $fillable = [
