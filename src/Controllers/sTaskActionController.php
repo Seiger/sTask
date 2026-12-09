@@ -9,6 +9,8 @@ use Seiger\sTask\Models\sTaskModel;
 use Seiger\sTask\Models\sWorker as sWorker;
 use Seiger\sTask\Services\TaskProgress;
 use Seiger\sTask\Services\WorkerService;
+use Seiger\sTask\Services\TaskUploadStorage;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 
 /**
  * sTaskActionController - Controller for task management
@@ -17,6 +19,8 @@ use Seiger\sTask\Services\WorkerService;
  * to completion, providing RESTful endpoints for task management, progress tracking,
  * and file downloads. It serves as the primary interface between the frontend and
  * the background task processing system.
+ * Run/upload actions require an authenticated manager with stask permission.
+ * Uploads receive private owner/worker receipts; workers can opt into storage/uploads.
  *
  * Key Features:
  * - Task creation and initialization through worker resolution
@@ -52,7 +56,7 @@ class sTaskActionController extends BaseController
      *
      * This method accepts ALL request parameters and passes them as options to the
      * worker task, providing maximum flexibility for third-party developers.
-     * Security is ensured through admin middleware protection.
+     * Manager middleware and the explicit stask permission protect admission.
      *
      * The method handles:
      * - Worker resolution and validation
@@ -78,6 +82,7 @@ class sTaskActionController extends BaseController
      */
     public function run(string $identifier, string $action): JsonResponse
     {
+        $this->uploadActor();
         try {
             // Get options from request - can be direct fields or nested under 'options' key
             $options = request()->input('options', request()->all());
@@ -127,6 +132,8 @@ class sTaskActionController extends BaseController
             }
 
             return $response;
+        } catch (AccessDeniedHttpException $e) {
+            return response()->json(['success' => false, 'message' => 'Access denied'], 403);
         } catch (\Throwable $e) {
             Log::warning('sTaskActionController launch failed: ' . $e->getMessage());
             return response()->json(['success' => false, 'message' => $e->getMessage()]);
@@ -310,6 +317,8 @@ class sTaskActionController extends BaseController
      * This method handles file uploads for tasks that require input files,
      * such as CSV import operations. It validates the uploaded file, stores it
      * in a secure location, and returns the file information for task processing.
+     * The task must belong to the authenticated manager. Its upload receipt and
+     * metadata are assigned together; the chosen directory comes from worker code.
      *
      * The method handles:
      * - File validation (type, size, security)
@@ -325,8 +334,12 @@ class sTaskActionController extends BaseController
      */
     public function upload(int $id): JsonResponse
     {
+        $actor = $this->uploadActor();
         try {
             $task = sTaskModel::findOrFail($id);
+            if ((int)$task->started_by !== $actor) {
+                return response()->json(['success' => false, 'message' => 'Access denied'], 403);
+            }
 
             // Check if task is in correct status for file upload
             if ((int)$task->status !== sTaskModel::TASK_STATUS_QUEUED &&
@@ -378,21 +391,25 @@ class sTaskActionController extends BaseController
             }
 
             // Create upload directory
-            $uploadDir = storage_path('stask/uploads');
+            $uploadDir = (new TaskUploadStorage())->directory($this->workerUploadRoot($task->identifier));
             if (!is_dir($uploadDir)) {
                 mkdir($uploadDir, 0755, true);
             }
 
             // Generate unique filename with task ID prefix
-            $filename = 'task_' . $id . '_' . time() . '_' . uniqid() . '.' . $extension;
+            $filename = 'task_' . $id . '_' . bin2hex(random_bytes(16)) . '.' . $extension;
             $filePath = $uploadDir . '/' . $filename;
 
             // Store the file
             $file->move($uploadDir, $filename);
+            chmod($filePath, 0600);
+            $upload = (new TaskUploadStorage())->register($filename, $this->workerUploadRoot($task->identifier), $actor, $task->identifier, (int)$task->id);
 
             // Update task with file information
             $task->update([
                 'meta' => array_merge($task->meta ?? [], [
+                    'upload_id' => $upload['upload_id'],
+                    'filename' => $filename,
                     'uploaded_file' => $filePath,
                     'original_filename' => $file->getClientOriginalName(),
                     'file_size' => $fileSize,
@@ -405,6 +422,7 @@ class sTaskActionController extends BaseController
                 'code' => 200,
                 'message' => 'File uploaded successfully',
                 'result' => $filename,
+                'upload_id' => $upload['upload_id'],
                 'original_filename' => $file->getClientOriginalName(),
                 'file_size' => $fileSize,
                 'file_path' => $filePath
@@ -432,7 +450,7 @@ class sTaskActionController extends BaseController
                 'success' => false,
                 'code' => 500,
                 'error' => 'Upload failed',
-                'message' => 'Failed to upload file: ' . $e->getMessage()
+                'message' => 'Failed to upload file'
             ], 500);
         }
     }
@@ -443,6 +461,8 @@ class sTaskActionController extends BaseController
      * This method handles file uploads for workers that require input files,
      * such as CSV import operations. It validates the uploaded file, stores it
      * in a secure location, and returns the file information for worker processing.
+     * Returns an opaque upload_id owned by the manager and worker. Workers opt
+     * into storage/uploads through uploadDirectory(); the legacy default is deprecated.
      *
      * The method handles:
      * - File validation (type, size, security)
@@ -458,6 +478,7 @@ class sTaskActionController extends BaseController
      */
     public function uploadFile(string $identifier): JsonResponse
     {
+        $actor = $this->uploadActor();
         try {
             // Validate worker exists and is active
             $worker = sWorker::query()->active()->where('identifier', $identifier)->first();
@@ -516,23 +537,27 @@ class sTaskActionController extends BaseController
             }
 
             // Create upload directory
-            $uploadDir = storage_path('stask/uploads');
+            $uploadRoot = $this->workerUploadRoot($identifier);
+            $uploadDir = (new TaskUploadStorage())->directory($uploadRoot);
             if (!is_dir($uploadDir)) {
                 mkdir($uploadDir, 0755, true);
             }
 
             // Generate unique filename with identifier prefix
-            $filename = $identifier . '_' . time() . '_' . uniqid() . '.' . $extension;
+            $filename = 'upload_' . bin2hex(random_bytes(16)) . '.' . $extension;
             $filePath = $uploadDir . '/' . $filename;
 
             // Store the file
             $file->move($uploadDir, $filename);
+            chmod($filePath, 0600);
+            $upload = (new TaskUploadStorage())->register($filename, $uploadRoot, $actor, $identifier);
 
             return response()->json([
                 'success' => true,
                 'code' => 200,
                 'message' => 'File uploaded successfully',
                 'result' => $filename,
+                'upload_id' => $upload['upload_id'],
                 'original_filename' => $file->getClientOriginalName(),
                 'file_size' => $fileSize,
                 'file_path' => $filePath
@@ -548,7 +573,7 @@ class sTaskActionController extends BaseController
                 'success' => false,
                 'code' => 500,
                 'error' => 'Upload failed',
-                'message' => 'Failed to upload file: ' . $e->getMessage()
+                'message' => 'Failed to upload file'
             ], 500);
         }
     }
@@ -703,7 +728,8 @@ class sTaskActionController extends BaseController
     }
 
     /**
-     * Handle chunked file upload
+     * Assemble only this manager's worker upload, with bounded numeric chunk indices.
+     * Final files receive the same receipt and directory policy as regular uploads.
      *
      * @param string $identifier Worker identifier
      * @return JsonResponse
@@ -711,10 +737,18 @@ class sTaskActionController extends BaseController
     private function handleChunkedUpload(string $identifier): JsonResponse
     {
         try {
-            $chunkIndex = (int) request()->input('chunk_index');
-            $totalChunks = (int) request()->input('total_chunks');
+            $actor = $this->uploadActor();
+            $chunkInput = request()->input('chunk_index');
+            $totalInput = request()->input('total_chunks');
+            $chunkIndex = is_int($chunkInput) || is_string($chunkInput)
+                ? filter_var($chunkInput, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0, 'max_range' => 999]]) : false;
+            $totalChunks = is_int($totalInput) || is_string($totalInput)
+                ? filter_var($totalInput, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000]]) : false;
             $sessionId = request()->input('session_id');
             $originalFilename = request()->input('original_filename');
+            if ($chunkIndex === false || $totalChunks === false || $chunkIndex >= $totalChunks
+                || !is_string($sessionId) || !preg_match('/\A[a-zA-Z0-9_-]{1,128}\z/D', $sessionId)
+                || !is_string($originalFilename)) { throw new \RuntimeException('Invalid upload chunks'); }
 
             if (!request()->hasFile('file')) {
                 return response()->json([
@@ -726,6 +760,7 @@ class sTaskActionController extends BaseController
             }
 
             $file = request()->file('file');
+            if (!$file->isValid() || $file->getSize() > 2 * 1024 * 1024) { throw new \RuntimeException('Invalid upload chunk'); }
 
             // Get allowed extensions from worker settings
             $allowedExtensions = $this->getWorkerAllowedExtensions($identifier);
@@ -740,37 +775,52 @@ class sTaskActionController extends BaseController
             }
 
             // Create temporary directory for chunks
-            $tempDir = storage_path('stask/temp/' . $sessionId);
+            $uploads = new TaskUploadStorage();
+            $tempRoot = $uploads->directory('stask/temp');
+            $tempDir = $tempRoot . '/' . hash('sha256', $actor . ':' . $identifier . ':' . $sessionId);
+            if (is_link($tempDir)) { throw new \RuntimeException('Invalid upload chunks'); }
             if (!is_dir($tempDir)) {
-                mkdir($tempDir, 0755, true);
+                mkdir($tempDir, 0700, true);
             }
+            if (str_replace('\\', '/', (string)realpath($tempDir)) !== str_replace('\\', '/', $tempDir)) { throw new \RuntimeException('Invalid upload chunks'); }
 
             // Store chunk
             $chunkFilename = 'chunk_' . $chunkIndex;
+            if (is_link($tempDir . '/' . $chunkFilename)) { throw new \RuntimeException('Invalid upload chunk'); }
             $file->move($tempDir, $chunkFilename);
 
             // If this is the last chunk, combine all chunks
             if ($chunkIndex === $totalChunks - 1) {
-                $finalFilename = $identifier . '_' . time() . '_' . uniqid() . '.' . $extension;
-                $finalPath = storage_path('stask/uploads/' . $finalFilename);
+                $finalFilename = 'upload_' . bin2hex(random_bytes(16)) . '.' . $extension;
+                $uploadRoot = $this->workerUploadRoot($identifier);
+                $uploadDir = $uploads->directory($uploadRoot);
+                $finalPath = $uploadDir . '/' . $finalFilename;
 
                 // Ensure upload directory exists
-                $uploadDir = storage_path('stask/uploads');
                 if (!is_dir($uploadDir)) {
                     mkdir($uploadDir, 0755, true);
                 }
 
                 // Combine chunks
-                $finalFile = fopen($finalPath, 'wb');
+                $bytes = 0;
                 for ($i = 0; $i < $totalChunks; $i++) {
                     $chunkPath = $tempDir . '/chunk_' . $i;
-                    if (is_file($chunkPath)) {
-                        $chunkData = file_get_contents($chunkPath);
-                        fwrite($finalFile, $chunkData);
-                        unlink($chunkPath); // Clean up chunk
-                    }
+                    if (is_link($chunkPath) || !is_file($chunkPath)) { throw new \RuntimeException('Incomplete upload'); }
+                    $bytes += filesize($chunkPath);
+                    if ($bytes > TaskUploadStorage::MAX_BYTES) { throw new \RuntimeException('Upload too large'); }
                 }
-                fclose($finalFile);
+                $finalFile = fopen($finalPath, 'xb');
+                if (!$finalFile) { throw new \RuntimeException('Upload failed'); }
+                chmod($finalPath, 0600);
+                try {
+                    for ($i = 0; $i < $totalChunks; $i++) {
+                        $chunkPath = $tempDir . '/chunk_' . $i;
+                        $chunkData = file_get_contents($chunkPath);
+                        if ($chunkData === false || fwrite($finalFile, $chunkData) !== strlen($chunkData)) { throw new \RuntimeException('Upload failed'); }
+                    }
+                } finally { fclose($finalFile); }
+                $upload = $uploads->register($finalFilename, $uploadRoot, $actor, $identifier);
+                for ($i = 0; $i < $totalChunks; $i++) { unlink($tempDir . '/chunk_' . $i); }
 
                 // Clean up temp directory
                 rmdir($tempDir);
@@ -780,6 +830,7 @@ class sTaskActionController extends BaseController
                     'code' => 200,
                     'message' => 'File uploaded successfully',
                     'filename' => $finalFilename,
+                    'upload_id' => $upload['upload_id'],
                     'file_path' => $finalPath
                 ]);
             }
@@ -802,7 +853,7 @@ class sTaskActionController extends BaseController
                 'success' => false,
                 'code' => 500,
                 'error' => 'Chunked upload failed',
-                'message' => 'Failed to handle chunked upload: ' . $e->getMessage()
+                'message' => 'Failed to handle chunked upload'
             ], 500);
         }
     }
@@ -824,5 +875,25 @@ class sTaskActionController extends BaseController
             Log::warning("Failed to get worker settings for {$identifier}: " . $e->getMessage());
             return ['csv']; // Fallback to CSV
         }
+    }
+
+    /** Require a real manager and stask permission before task or filesystem access. @since 2.4.0 */
+    private function uploadActor(): int
+    {
+        $actor = (int)evo()->getLoginUserID('mgr');
+        if ($actor < 1 || !evo()->hasPermission('stask', 'mgr')) { throw new AccessDeniedHttpException('Access denied'); }
+        return $actor;
+    }
+
+    /**
+     * Let workers opt into the new upload root without breaking legacy path readers.
+     *
+     * @return string Fixed root selected by server code, never a request parameter.
+     * @since 2.4.0
+     */
+    private function workerUploadRoot(string $identifier): string
+    {
+        $worker = app(WorkerService::class)->resolveWorker($identifier);
+        return method_exists($worker, 'uploadDirectory') ? $worker->uploadDirectory() : TaskUploadStorage::LEGACY_ROOT;
     }
 }

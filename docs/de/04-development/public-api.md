@@ -2,6 +2,40 @@
 
 Die kanonische Dienstklasse ist `Seiger\sTask\sTask`; Fassade — `Seiger\sTask\Facades\sTask`. Composer-Alias wird `sTask` ebenfalls protokolliert, aber expliziter Import ist besser lesbar und bequemer für statische Analysen.
 
+## Upload-Nachweise und Verzeichnismigration
+
+Ab 2.4 wählen Worker `storage/uploads` mit dieser Methode:
+
+```php
+public function uploadDirectory(): string { return 'uploads'; }
+```
+
+Ohne diese Methode bleibt `storage/stask/uploads` als deprecated Upload-Wurzel
+erhalten. Nur diese beiden Verzeichnisse sind erlaubt. sCommerce CSV wechselt
+zuerst; vorhandene Dateien werden nicht verschoben. Start/Upload erfordern einen
+angemeldeten Manager mit `stask`-Recht, aufgabenbezogene Uploads zusätzlich den Eigentümer.
+
+Normale und vollständig zusammengesetzte Uploads liefern neben Dateinamen eine
+`upload_id`. `TaskUploadStorage` speichert Eigentümer, Worker, Wurzel, Inhaltshash
+und Erstellungszeit privat unter `storage/stask/upload-records`. Chunk-Sitzungen
+sind nach Manager/Worker getrennt. Grenze: 100 MB und sieben Tage; Ablauf löscht keine Datei.
+
+Integrationen prüfen `assertOwner($id, $managerId, $workerId)` vor der Aufnahme,
+rufen `bind($id, $task)` vor dem Datenbank-Commit und `openForTask($task)` bei
+Ausführung auf und schließen den Stream. Ein Nachweis gehört genau einer Aufgabe.
+Eigentümer, Aufgaben-ID und Quellpfad dürfen nicht aus Client-Optionen stammen.
+Altdateien erneut hochladen oder ausdrücklich mit vertrauenswürdigem Servercode registrieren:
+
+```php
+$uploads = new \Seiger\sTask\Services\TaskUploadStorage();
+$receipt = $uploads->register('old.csv', 'stask/uploads', $managerId, $workerId);
+// $receipt['upload_id'] an die Aufnahmefunktion des Integrations-Workers übergeben.
+```
+
+Nur reguläre Basisdateinamen sind erlaubt; volle Pfade, Traversal und Symlinks
+werden abgelehnt. Deskriptor und Inhaltshash werden vor dem Lesen geprüft.
+Die CSV-Integration in sCommerce 1.5 benötigt diese API.
+
 ## Runner-Heartbeat
 
 `heartbeat(int $ttl = 3610): bool` prüft, ob `stask:worker` innerhalb der letzten `$ttl` Sekunden gestartet wurde, einschließlich der Grenze. Fehlende, unzugängliche, abgelaufene oder zukünftige Zeitstempel ergeben `false`. Ein negativer `$ttl` ergibt ebenfalls `false`.

@@ -1,12 +1,50 @@
-# Фасад и PHP API
+# Фасад і PHP API
 
-Канонический класс службы — `Seiger\sTask\sTask`; Фасад — `Seiger\sTask\Facades\sTask`. Псевдоним composer тоже `sTask` логируется, но явный импорт лучше читается и удобнее для статического анализа.
+Канонічний service class — `Seiger\sTask\sTask`; facade — `Seiger\sTask\Facades\sTask`. Composer alias `sTask` також реєструється, але explicit import краще читається і зручніший для static analysis.
+
+## Записи про завантаження та перехід каталогів
+
+У 2.4 worker може перейти на `storage/uploads`, визначивши метод:
+
+```php
+public function uploadDirectory(): string { return 'uploads'; }
+```
+
+Worker-и без цього методу зберігають `storage/stask/uploads` для сумісності;
+цей каталог завантажень позначений deprecated. Дозволені лише ці два фіксовані
+каталоги. CSV-імпорт sCommerce переходить першим. Наявні файли не переміщуються.
+Запуск і завантаження потребують manager-сесії з правом `stask`.
+Завантаження до конкретної задачі також потребує права власності на неї.
+
+Звичайне й завершене частинне завантаження повертають непрозорий `upload_id`
+поряд із наявними полями імені файла. `TaskUploadStorage` зберігає власника,
+worker, каталог, hash вмісту та час у приватному `storage/stask/upload-records`.
+Сесії частинного завантаження відокремлені за менеджером і worker-ом.
+Ліміт — 100 MB, строк дії запису — сім днів; завершення строку не видаляє файл.
+
+Worker інтеграції перевіряє `assertOwner($id, $managerId, $workerId)` до створення
+задачі, викликає `bind($id, $task)` до її commit і `openForTask($task)` під час
+виконання, після чого закриває отриманий перевірений потік. Один запис належить
+одній задачі. Власник, ID задачі й шлях джерела не беруться з клієнтських опцій.
+
+Старі незареєстровані файли потребують повторного завантаження або явної
+реєстрації довіреним серверним кодом:
+
+```php
+$uploads = new \Seiger\sTask\Services\TaskUploadStorage();
+$receipt = $uploads->register('old.csv', 'stask/uploads', $managerId, $workerId);
+// Передайте $receipt['upload_id'] методу створення задачі worker-а інтеграції.
+```
+
+Реєстрація приймає лише звичайний файл за іменем у межах дозволеного каталогу;
+повні шляхи, traversal і symlink відхиляються. Перед парсингом потік звіряється
+з дескриптором і збереженим hash. CSV-інтеграція sCommerce 1.5 потребує цього API.
 
 ## Heartbeat runner-а
 
-`heartbeat(int $ttl = 3610): bool` проверяет запуск `stask:worker` за последние `$ttl` секунд включительно. Отсутствующий, недоступный, просроченный marker или timestamp из будущего даёт `false`. Отрицательный `$ttl` также даёт `false`.
+`heartbeat(int $ttl = 3610): bool` перевіряє, чи запускався `stask:worker` протягом останніх `$ttl` секунд; межа включена. Відсутній, недоступний, прострочений або датований майбутнім marker повертає `false`. Від’ємний `$ttl` також повертає `false`.
 
-`heartbeatStatus(int $ttl = 3610): array` возвращает `available` (bool), `state` (`available`, `expired`, `missing`, `error`), `last_seen_at` (Unix timestamp или null) и `age_seconds` (int или null). Оба метода только читают состояние, не создавая и не обновляя файл.
+`heartbeatStatus(int $ttl = 3610): array` повертає `available` (bool), `state` (`available`, `expired`, `missing`, `error`), `last_seen_at` (Unix timestamp або null) та `age_seconds` (int або null). Обидва методи лише читають стан і ніколи не створюють чи оновлюють файл.
 
 ```php
 use Seiger\sTask\Facades\sTask;
@@ -16,11 +54,11 @@ $recent = sTask::heartbeat(180);
 $status = sTask::heartbeatStatus();
 ```
 
-В начале каждого запуска runner вызывает `touch(storage_path('logs/sTask.heartbeat'))` до расписания и очереди, даже без заданий. Каталог `core/storage/logs` должен существовать: CLI необходима запись, вебпроцессу — доступ к атрибутам файла. Ошибка записи логируется, обработка продолжается. Публикация пакета не создаёт marker. Используйте общий storage между релизами.
+На початку кожного запуску runner виконує `touch(storage_path('logs/sTask.heartbeat'))`, перед розкладом і чергою, навіть коли завдань немає. Каталог `core/storage/logs` повинен існувати: CLI потрібен запис, вебпроцесу — доступ до атрибутів файлу. Помилка запису логується, виконання черги продовжується. Публікація пакета не створює marker. При релізному деплої використовуйте спільний storage.
 
-Heartbeat подтверждает недавний запуск, а не успешное выполнение или существование процесса сейчас. Типовой порог допускает задержку обнаружения остановки до 3610 секунд. Внешний lock, препятствующий запуску команды, не обновляет marker.
+Heartbeat підтверджує недавній запуск, а не успішне виконання завдань чи те, що процес досі живий. Типовий поріг допускає затримку виявлення зупинки до 3610 секунд. Зовнішній lock, що не допускає запуск команди, не оновлює marker.
 
-## Создание задачи
+## Створення task
 
 ```php
 public function create(
@@ -44,32 +82,32 @@ $task = sTask::create(
 );
 ```
 
-Метод нормализует ассоциативную мету с помощью рекурсивной сортировки и возвращает активный дубликат, если идентификатор/действие/мета уже совпадают. Новый рекорд: в очереди, прогресс 0, попытки 0, max_attempts 3.
+Метод нормалізує associative meta рекурсивним сортуванням і повертає active duplicate, якщо identifier/action/meta уже збігаються. Новий record: queued, progress 0, attempts 0, max_attempts 3.
 
-Приоритет существует в PHP/схеме для совместимости и порядка очереди в `getPendingTasks()`, но не отображается в текущих столбцах/фильтрах таблицы менеджеров.
+Priority існує в PHP/schema для compatibility та queue ordering у `getPendingTasks()`, але не показується в актуальних manager table columns/filters.
 
-## Выполняя одно задание
+## Виконання одного task
 
 ```php
 public function execute(sTaskModel $task): bool
 ```
 
-Метод записывает стартовые метрики, устанавливает запуск, разрешает рабочий через `WorkerService`, вызывает действие и завершает задачу, если работник этого не сделал. Исключение фиксирует задачу в неудачную и возвращает `false`.
+Метод записує start metrics, ставить running, resolve-ить worker через `WorkerService`, викликає action і фіналізує task, якщо worker цього не зробив. Exception переводить task у failed і повертає `false`.
 
-Вызов `execute()` только в контролируемом контексте CLI/очереди. Менеджер flow и планировщик используют `stask:worker`.
+Викликайте `execute()` лише в контрольованому CLI/queue context. Manager flow і scheduler використовують `stask:worker`.
 
-## Очередь
+## Черга
 
 ```php
 public function getPendingTasks(int $limit = 10): Collection
 public function processPendingTasks(?int $batchSize = null): int
 ```
 
-`getPendingTasks()` читает статус `10`, сортирует приоритеты высокого → нормального → низкого, затем `created_at`. В отличие от CLI `TaskWorker`, этот метод не фильтрует будущие `start_at`; Не используйте его для семантики планировщика без дополнительного условия.
+`getPendingTasks()` читає status `10`, сортує priority high → normal → low, потім `created_at`. На відміну від CLI `TaskWorker`, цей метод не фільтрує future `start_at`; не використовуйте його для scheduler semantics без додаткової умови.
 
-`processPendingTasks()` последовательно вызывает `execute()` и возвращает количество успешных задач.
+`processPendingTasks()` послідовно викликає `execute()` і повертає кількість successful tasks.
 
-## Статистика и метрики
+## Статистика і metrics
 
 ```php
 public function getStats(): array
@@ -78,9 +116,9 @@ public function getWorkerStats(?string $identifier = null, int $hours = 24): arr
 public function getPerformanceAlerts(): array
 ```
 
-`getStats()` подсчёты возвратов, ожидающих/запущенных/выполненных/неудачных/общего, и работников. API производительности, частично заполняющий: агрегация длительности/памяти из записей задач пока не реализована.
+`getStats()` повертає counts pending/running/completed/failed/total і workers. Performance API частково placeholder: duration/memory aggregation з task records ще не реалізована.
 
-## Реестр работников
+## Worker registry
 
 ```php
 public function discoverWorkers(): array
@@ -92,35 +130,35 @@ public function activateWorker(string $identifier): bool
 public function deactivateWorker(string $identifier): bool
 ```
 
-Discovery работает на классовой карте Composer. После добавления класса:
+Discovery працює по Composer classmap. Після додавання класу:
 
 ```bash
 composer dump-autoload
 php artisan package:discover
 ```
 
-или нажмите обновить реестр в интерфейсе. Помните: новые записи создаются неактивными.
+або натисніть refresh registry в UI. Пам’ятайте: нові records створюються inactive.
 
-## Тайник рабочих
+## Worker cache
 
 ```php
 public function getCacheStats(): array
 public function clearWorkerCache(?string $identifier = null): void
 ```
 
-`WorkerService` содержит встроенный кэш и записи кэша Laravel с префиксом `stask_worker_`. Очищайте конкретный идентификатор после смены настроек/класса или всего кэша после обновления/развертывания реестра.
+`WorkerService` має in-memory cache і Laravel cache entries з prefix `stask_worker_`. Очищайте конкретний identifier після зміни settings/class або весь cache після registry refresh/deploy.
 
-## История очищения
+## Очищення history
 
 ```php
 public function cleanOldTasks(int $days = 30): int
 ```
 
-Удаляет только выполненные задачи (`status = 80`) с `finished_at` самым высоким порогом. Файлы failed, queue, running, supervisor state и progress не очищаются этим методом.
+Видаляє тільки finished tasks (`status = 80`) зі `finished_at` старшим cutoff. Failed, queued, running, supervisor state і progress files цим методом не очищаються.
 
 ## sTaskModel
 
-Полезные масштабы и методы:
+Корисні scopes і methods:
 
 ```php
 sTaskModel::queued();
@@ -142,10 +180,10 @@ $task->isRunning();
 $task->isPending();
 ```
 
-`markAsRunning()` перезаписывает `start_at = now()` и увеличивает количество попыток. `markAsFinished()` ставлю прогресс 100. `markAsFailed()` не ставьте прогресс 100.
+`markAsRunning()` перезаписує `start_at = now()` та збільшує attempts. `markAsFinished()` ставить progress 100. `markAsFailed()` не ставить progress 100.
 
-## Мета и результат
+## Meta і result
 
-Модель откастывает `meta` и `result` как массивы, а `start_at`/`finished_at` — как время даты. Передайте значения, совместимые с JSON. Не добавляйте Eloquent модели, ресурсы, закрытия или секреты.
+Модель cast-ить `meta` і `result` як arrays, а `start_at`/`finished_at` як datetimes. Передавайте JSON-compatible values. Не кладіть Eloquent models, resources, closures або secrets.
 
-Для скачиваемого результата `BaseWorker::markFinished()` могу получить путь к строкам, но у `result => array` моделей и HTTP-логики загрузки есть свои ожидания. Проверьте контракт бетонных рабочих и тест на конечную точку; Не считайте любой произвольный путь автоматически доступным.
+Для downloadable result `BaseWorker::markFinished()` може отримати string path, але model cast `result => array` і HTTP download logic мають власні очікування. Перевіряйте concrete worker contract і endpoint тестом; не вважайте будь-який довільний path автоматично доступним.

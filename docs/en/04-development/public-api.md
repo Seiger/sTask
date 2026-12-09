@@ -2,6 +2,43 @@
 
 The canonical service class is `Seiger\sTask\sTask`; facade — `Seiger\sTask\Facades\sTask`. Composer alias is `sTask` also logged, but explicit import is better readable and more convenient for static analysis.
 
+## Upload receipts and directory migration
+
+In 2.4, workers can opt into `storage/uploads` by defining:
+
+```php
+public function uploadDirectory(): string { return 'uploads'; }
+```
+
+Workers without this method retain `storage/stask/uploads` for compatibility;
+that upload root is deprecated. Only these two fixed roots are accepted.
+sCommerce CSV import opts into the new root first. Existing files are not moved.
+Run/upload endpoints require an authenticated manager with `stask` permission.
+Task-specific uploads also require ownership of that task.
+
+Both regular and completed chunked uploads return an opaque `upload_id` in
+addition to the existing filename fields. `TaskUploadStorage` records owner,
+worker, source root, content hash and creation time under private
+`storage/stask/upload-records`. Chunk sessions are scoped to manager and worker.
+Receipts allow at most 100 MB and expire after seven days; expiry does not delete files.
+
+An integrating worker must check `assertOwner($id, $managerId, $workerId)` at
+admission, `bind($id, $task)` before committing the task, then `openForTask($task)`
+at execution and close the returned verified stream. The receipt binds to one task.
+Do not take ownership, task IDs or source paths from client options.
+
+Unregistered legacy files require another upload or explicit trusted adoption:
+
+```php
+$uploads = new \Seiger\sTask\Services\TaskUploadStorage();
+$receipt = $uploads->register('old.csv', 'stask/uploads', $managerId, $workerId);
+// Pass $receipt['upload_id'] through the integrating worker's admission method.
+```
+
+Registration accepts only a regular basename inside either approved root, never
+a full path, traversal or symlink. The stream is checked against its descriptor
+and saved hash before parsing. The CSV integration in sCommerce 1.5 requires this API.
+
 ## Runner heartbeat
 
 `heartbeat(int $ttl = 3610): bool` checks whether `stask:worker` started within the last `$ttl` seconds, inclusive. Missing, inaccessible, expired or future-dated markers return `false`. A negative `$ttl` also returns `false`.

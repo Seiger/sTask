@@ -1,5 +1,15 @@
 # Local contract checks
 
+## Upload storage
+
+`STASK_AUTOLOAD=/path/to/core/vendor/autoload.php php tests/upload_storage.php`
+uses only a fresh temporary directory and synthetic task models. It checks both
+upload roots, owner/worker/task binding, expiry, traversal, symlinks, source changes,
+descriptor reuse and generic errors. Run with PHP 8.4 and mbstring.
+The real upload controller and CSV admission are exercised by the companion
+`sCommerce/tests/standalone/scommerce-csv-uploads.php` with temporary files and
+in-memory SQLite. It never launches a queue, boots a site or touches a site database.
+
 ## Bounded Execution Regressions
 
 Run `composer test:execution` with PHP 8.4, PDO SQLite and Composer dependencies.

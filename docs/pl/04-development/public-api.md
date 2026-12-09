@@ -2,6 +2,39 @@
 
 Kanoniczna klasa służbowa to `Seiger\sTask\sTask`; Fasada — `Seiger\sTask\Facades\sTask`. Alias kompozytora również `sTask` jest logowany, ale import jawny jest łatwiej czytelny i wygodniejszy do analizy statycznej.
 
+## Rejestracja plików i migracja katalogów
+
+Od 2.4 worker wybiera `storage/uploads` taką metodą:
+
+```php
+public function uploadDirectory(): string { return 'uploads'; }
+```
+
+Bez niej pozostaje `storage/stask/uploads` jako katalog deprecated. Dozwolone są
+tylko te dwa katalogi. CSV sCommerce migruje jako pierwszy; istniejące pliki nie są
+przenoszone. Uruchamianie/przesyłanie wymagają sesji manager z prawem `stask`,
+a przesyłanie do konkretnego zadania także własności tego zadania.
+
+Zwykłe i złożone z części pliki zwracają `upload_id` obok dotychczasowych nazw.
+`TaskUploadStorage` zapisuje właściciela, workera, katalog, hash i datę w prywatnym
+`storage/stask/upload-records`. Sesje części są rozdzielone według managera/workera.
+Limit: 100 MB i siedem dni; wygaśnięcie nie usuwa plików.
+
+Integracja wywołuje `assertOwner($id, $managerId, $workerId)` przed przyjęciem,
+`bind($id, $task)` przed commit, a `openForTask($task)` podczas wykonania i zamyka
+strumień. Rejestracja należy do jednego zadania. Nie pobieraj właściciela, ID zadania
+ani ścieżki z opcji klienta. Stare pliki prześlij ponownie lub jawnie zarejestruj
+zaufanym kodem serwera:
+
+```php
+$uploads = new \Seiger\sTask\Services\TaskUploadStorage();
+$receipt = $uploads->register('old.csv', 'stask/uploads', $managerId, $workerId);
+// Przekaż $receipt['upload_id'] do metody przyjęcia zadania workera integracji.
+```
+
+Dozwolone są tylko zwykłe nazwy plików; pełne ścieżki, traversal i dowiązania są
+odrzucane. Deskryptor i hash są sprawdzane przed odczytem. Integracja CSV sCommerce 1.5 wymaga tego API.
+
 ## Heartbeat runnera
 
 `heartbeat(int $ttl = 3610): bool` sprawdza, czy `stask:worker` uruchomiono w ostatnich `$ttl` sekundach, włącznie z granicą. Brak, niedostępność, wygaśnięcie lub przyszła data pliku oznacza `false`. Ujemny `$ttl` również daje `false`.

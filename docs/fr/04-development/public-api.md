@@ -2,6 +2,42 @@
 
 La classe de service canonique est `Seiger\sTask\sTask`; façade — `Seiger\sTask\Facades\sTask`. L’alias du compositeur est `sTask` également enregistré, mais l’importation explicite est plus lisible et plus pratique pour une analyse statique.
 
+## Justificatifs de téléversement et migration des répertoires
+
+Depuis 2.4, un worker choisit `storage/uploads` avec cette méthode :
+
+```php
+public function uploadDirectory(): string { return 'uploads'; }
+```
+
+Sans cette méthode, `storage/stask/uploads` reste disponible comme répertoire
+deprecated. Seuls ces deux répertoires sont acceptés. Le CSV de sCommerce migre
+en premier ; les fichiers existants ne sont pas déplacés. Lancement/téléversement
+exigent une session manager avec le droit `stask`, et un fichier pour une tâche
+exige aussi que le gestionnaire soit son propriétaire.
+
+Les téléversements normaux ou assemblés renvoient une `upload_id` avec les noms
+de fichier existants. `TaskUploadStorage` conserve propriétaire, worker, répertoire,
+hash et date dans le répertoire privé `storage/stask/upload-records`. Les sessions
+de fragments sont séparées par manager/worker. Limites : 100 MB et sept jours ;
+l'expiration ne supprime pas les fichiers.
+
+L'intégration appelle `assertOwner($id, $managerId, $workerId)` avant admission,
+`bind($id, $task)` avant commit, puis `openForTask($task)` à l'exécution et ferme
+le flux. Un justificatif appartient à une seule tâche. Ne prenez jamais propriétaire,
+ID de tâche ou chemin depuis les options client. Les anciens fichiers doivent être
+téléversés à nouveau ou enregistrés explicitement par du code serveur fiable :
+
+```php
+$uploads = new \Seiger\sTask\Services\TaskUploadStorage();
+$receipt = $uploads->register('old.csv', 'stask/uploads', $managerId, $workerId);
+// Transmettre $receipt['upload_id'] à la méthode d'admission du worker d'intégration.
+```
+
+Seuls les noms de fichiers réguliers sont acceptés ; chemins complets, traversée
+et liens symboliques sont refusés. Descripteur et hash sont vérifiés avant lecture.
+L'intégration CSV de sCommerce 1.5 exige cette API.
+
 ## Heartbeat du runner
 
 `heartbeat(int $ttl = 3610): bool` vérifie si `stask:worker` a démarré dans les dernières `$ttl` secondes, limite incluse. Un fichier absent, inaccessible, expiré ou daté dans le futur donne `false`. Un `$ttl` négatif donne également `false`.
