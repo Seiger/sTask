@@ -761,9 +761,10 @@ $permissionGroupLabels = [
     'ru' => 'Пакети Seiger',
     'de' => 'Seiger-Pakete',
     'pl' => 'Pakiety Seiger',
+    'ja' => 'Seiger パッケージ',
 ];
 
-foreach (['en', 'uk', 'fr', 'ru', 'de', 'pl'] as $locale) {
+foreach (['en', 'uk', 'fr', 'ru', 'de', 'pl', 'ja'] as $locale) {
     $lang = $read("lang/{$locale}/global.php");
     $labels = require $root . "/lang/{$locale}/global.php";
 
